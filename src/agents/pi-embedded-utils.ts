@@ -10,6 +10,32 @@ export function isAssistantMessage(msg: AgentMessage | undefined): msg is Assist
 }
 
 /**
+ * Strip leaked tool call directives that were output as plain text.
+ *
+ * Some models (or prompt-injection payloads) embed tool calls as
+ * `{"command":"..."} to=functions.exec code` in their text output.
+ * When these slip past the structured tool-call parser they must not
+ * be forwarded to end users — they expose internal execution details
+ * (server paths, command structure) and can carry injected content.
+ *
+ * The function removes any line that contains `to=functions.<name>`.
+ */
+export function stripLeakedToolDirectives(text: string): string {
+  if (!text) {
+    return text;
+  }
+  if (!/to=functions\./i.test(text)) {
+    return text;
+  }
+
+  // Remove every line that contains a tool directive marker.
+  const cleaned = text.replace(/^[^\n]*\bto=functions\.\w+[^\n]*$/gim, "");
+
+  // Collapse runs of blank lines left behind by removals.
+  return cleaned.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/**
  * Strip malformed Minimax tool invocations that leak into text content.
  * Minimax sometimes embeds tool calls as XML in text blocks instead of
  * proper structured tool calls. This removes:
@@ -212,7 +238,7 @@ export function extractAssistantText(msg: AssistantMessage): string {
     extractTextFromChatContent(msg.content, {
       sanitizeText: (text) =>
         stripThinkingTagsFromText(
-          stripDowngradedToolCallText(stripMinimaxToolCallXml(text)),
+          stripLeakedToolDirectives(stripDowngradedToolCallText(stripMinimaxToolCallXml(text))),
         ).trim(),
       joinWith: "\n",
       normalizeText: (text) => text.trim(),

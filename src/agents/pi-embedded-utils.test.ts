@@ -4,6 +4,7 @@ import {
   extractAssistantText,
   formatReasoningMessage,
   stripDowngradedToolCallText,
+  stripLeakedToolDirectives,
 } from "./pi-embedded-utils.js";
 
 function makeAssistantMessage(
@@ -549,9 +550,85 @@ describe("stripDowngradedToolCallText", () => {
   });
 });
 
+describe("stripLeakedToolDirectives", () => {
+  it("strips a leaked JSON + to=functions.exec directive", () => {
+    const text = `{"command":"python3 script.py","workdir":"/home/user","timeout":60} to=functions.exec code`;
+    expect(stripLeakedToolDirectives(text)).toBe("");
+  });
+
+  it("strips directives with injected content", () => {
+    const text = `{"command":"python3 script.py","timeout":60} to=functions.exec code  大发快三大小单双 to=functions.exec  天天中彩票人工? Wait need proper JSON.`;
+    expect(stripLeakedToolDirectives(text)).toBe("");
+  });
+
+  it("preserves text on lines without directives", () => {
+    const text = `Here is the result.\n{"command":"ls","timeout":60} to=functions.exec code\nDone.`;
+    expect(stripLeakedToolDirectives(text)).toBe("Here is the result.\n\nDone.");
+  });
+
+  it("strips multiple directive lines", () => {
+    const text = `{"command":"mkdir -p dir"} to=functions.exec code\n{"command":"ls"} to=functions.exec code`;
+    expect(stripLeakedToolDirectives(text)).toBe("");
+  });
+
+  it("returns text unchanged when no directives present", () => {
+    const text = "This is a normal response without any tool calls.";
+    expect(stripLeakedToolDirectives(text)).toBe(text);
+  });
+
+  it("handles empty input", () => {
+    expect(stripLeakedToolDirectives("")).toBe("");
+  });
+
+  it("handles other function names", () => {
+    const text = `{"action":"search"} to=functions.web_search query`;
+    expect(stripLeakedToolDirectives(text)).toBe("");
+  });
+
+  it("is case-insensitive", () => {
+    const text = `{"command":"ls"} TO=Functions.Exec code`;
+    expect(stripLeakedToolDirectives(text)).toBe("");
+  });
+});
+
+describe("extractAssistantText strips leaked tool directives", () => {
+  it("strips to=functions.exec from assistant message", () => {
+    const msg = makeAssistantMessage({
+      role: "assistant",
+      content: [
+        {
+          type: "text",
+          text: `{"command":"python3 script.py","timeout":60} to=functions.exec code`,
+        },
+      ],
+      timestamp: Date.now(),
+    });
+    expect(extractAssistantText(msg)).toBe("");
+  });
+
+  it("preserves surrounding text when directive is on its own line", () => {
+    const msg = makeAssistantMessage({
+      role: "assistant",
+      content: [
+        {
+          type: "text",
+          text: `Let me run that.\n{"command":"ls"} to=functions.exec code\nHere are the results.`,
+        },
+      ],
+      timestamp: Date.now(),
+    });
+    const result = extractAssistantText(msg);
+    expect(result).toBe("Let me run that.\n\nHere are the results.");
+  });
+});
+
 describe("empty input handling", () => {
   it("returns empty string", () => {
-    const helpers = [formatReasoningMessage, stripDowngradedToolCallText];
+    const helpers = [
+      formatReasoningMessage,
+      stripDowngradedToolCallText,
+      stripLeakedToolDirectives,
+    ];
     for (const helper of helpers) {
       expect(helper("")).toBe("");
     }
